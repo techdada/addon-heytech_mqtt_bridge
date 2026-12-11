@@ -320,6 +320,8 @@ async function runTests(sources) {
         assert(config.position_template.includes("['1']['state']"), 'JSON channel lookup');
         assert(!('tilt_command_topic' in config), 'no unreliable tilt advertised');
         assert(!config.retain, 'movement commands are never retained');
+        assert(config.optimistic === true, 'HA assumed state keeps both direction buttons usable');
+        equal(config.position_topic, h.bridge.discoveryStateTopic, 'real position feedback remains active');
         assert(h.published.some(x => x.topic === 'sensors/heytech/shutters' && x.opts === undefined), 'legacy state publication unchanged');
         assert(h.published.some(x => x.topic === config.position_topic && x.opts.retain), 'retained HA position snapshot');
     });

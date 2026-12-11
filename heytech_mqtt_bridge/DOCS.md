@@ -63,6 +63,11 @@ Befehlen. Auch nach Ablauf der Schonfrist bleiben bereits wartende Befehle bis
 zur Wiederverbindung erhalten; ein Add-on-Neustart verwirft die Speicher-Queue.
 
 Die Prozentposition entspricht weiterhin 0 = geschlossen und 100 = geöffnet.
+Die Cover verwenden den HA-Optimistic-Modus, damit Auf und Ab nicht wegen
+eines möglicherweise durch Wandschalter überholten Endstands gesperrt werden.
+Nach einem Befehl kann HA zunächst eine geschätzte Position anzeigen; die
+nächste Positionsrückmeldung der Steuerung aktualisiert sie wieder. Bei
+tatsächlicher Nichtverfügbarkeit bleiben die Bedienelemente gesperrt.
 Die bestehenden Telnet-Befehlsfolgen bleiben unverändert; nach einer
 Wiederverbindung kommt die beschriebene Prüfung mit dem vorhandenen
 Refresh-Befehl hinzu.

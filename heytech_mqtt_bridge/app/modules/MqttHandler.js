@@ -141,7 +141,9 @@ class MqttHandler extends EventEmitter {
         payload_available: 'ONLINE',
         payload_not_available: 'OFFLINE',
         retain: false,
-        optimistic: false
+        // Physical wall switches can invalidate the last reported position.
+        // HA maps this to assumed_state, keeping both direction buttons usable.
+        optimistic: true
       }));
     }
     for (const [id, sensor] of Object.entries(this.sensorInventory || {})) {

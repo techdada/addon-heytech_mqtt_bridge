@@ -1,3 +1,8 @@
+## 1.3.1
+
+- Auf-/Ab-Tasten bleiben unabhängig vom zuletzt gemeldeten Endstand bedienbar, da auch Wandschalter die Rollläden bewegen können.
+- MQTT-Cover verwenden dafür den HA-Optimistic-Modus; echte Positionsrückmeldungen bleiben aktiv.
+
 ## 1.3.0
 
 - Kurze Controller-Ausfälle werden für 60 Sekunden abgefedert: HA behält Verfügbarkeit und letzte Werte.
