@@ -98,6 +98,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
         this.sleepTimers = new Map();
         this.statusInterval = null;
         this.statusTimeout = null;
+        this.lastLoggedShutterStatus = null;
 
         const d = new Date();
         start = d.getTime();
@@ -343,9 +344,15 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 const statusStr = regexpResults[1].replace(ENDE_SOP, "");
                 const rolladenStatus = statusStr.split(",").slice(0, controllerChannelCount || 32);
                 lastStrings = "";
-                this.log.info("🌡️ Rolladenstatus: " + rolladenStatus);
     
                 if (rolladenStatus.every(value => !isNaN(value))) {
+                    const values = rolladenStatus.map(Number);
+                    if (this.lastLoggedShutterStatus === null ||
+                        values.length !== this.lastLoggedShutterStatus.length ||
+                        values.some((value, index) => value !== this.lastLoggedShutterStatus[index])) {
+                        this.log.info("🌡️ Rolladenstatus: " + rolladenStatus);
+                        this.lastLoggedShutterStatus = values;
+                    }
                     this.writeStatus(rolladenStatus);
                     readSop = true;
                 } else {

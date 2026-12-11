@@ -1,3 +1,7 @@
+## 1.1.1
+
+- Rollladenstatus wird nur beim ersten Empfang und bei geänderten Werten protokolliert.
+
 ## 1.1.0
 
 - Gesendete Fahrbefehle, automatische Stopps und Szenen werden auch ohne Debug-Modus auf Info-Level protokolliert.
