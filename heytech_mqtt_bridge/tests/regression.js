@@ -255,9 +255,21 @@ async function runTests(sources) {
         mqtt.processMessage('cmd/shutter.1', Buffer.from('null'));
         equal(delivered, 1, 'invalid payload rejected');
     });
-    function discoveryHarness(config = {}) {
-        const client = new Emitter(), handler = new Emitter();
+    function discoveryHarness(config = {}, actualHandler = null) {
+        const client = new Emitter(), handler = actualHandler || new Emitter();
         const published = [], subscriptions = [];
+        let now = 0, nextTimer = 0;
+        const timers = new Map();
+        class Clock extends Date { static now() { return now; } }
+        async function advance(ms) {
+            const end = now + ms;
+            while (true) {
+                const entry = [...timers].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+                if (!entry) break;
+                now = entry[1].at; timers.delete(entry[0]); entry[1].fn(); await microtasks();
+            }
+            now = end; await microtasks();
+        }
         let options;
         client.connected = false;
         client.publish = (topic, payload, opts, callback) => {
@@ -265,23 +277,28 @@ async function runTests(sources) {
             if (callback) callback();
         };
         client.subscribe = topic => subscriptions.push(topic);
-        handler.connected = true;
-        handler.setCommunicator = () => {};
+        if (!actualHandler) {
+            handler.connected = true;
+            handler.setCommunicator = () => {};
+        }
         handler.on('ready', () => { throw new Error('MQTT must not restart Telnet'); });
         const module = {exports: {}};
-        new Function('require', 'module', sources.mqtt)(name => ({
+        new Function('require', 'module', 'Date', 'setTimeout', 'clearTimeout', sources.mqtt)(name => ({
             mqtt: {connect(host, opts) { options = opts; return client; }},
             fs: {}, events: Emitter, crypto: require('crypto')
-        }[name]), module);
+        }[name]), module, Clock, (fn, delay) => {
+            const id = ++nextTimer; timers.set(id, {fn, at: now + delay}); return id;
+        }, id => timers.delete(id));
         const bridge = new module.exports({handler, config: {
             host: 'broker', control_topic_root: 'control/heytech', state_topic_root: 'sensors/heytech', ...config
         }});
         bridge.log = {info() {}, error() {}, warn() {}};
         bridge.connect();
         function connect() { client.connected = true; client.emit('connect'); }
-        function inventory(value) { bridge.emit('message', 'shutters', JSON.stringify(value)); }
+        function inventory(value) { handler.emit('response'); bridge.emit('message', 'shutters', JSON.stringify(value)); }
+        function sensors(value) { handler.emit('response'); bridge.emit('message', 'sensors', JSON.stringify(value)); }
         function configs() { return published.filter(x => x.topic.endsWith('/config') && x.payload !== ''); }
-        return {bridge, client, handler, published, subscriptions, connect, inventory, configs, options};
+        return {bridge, client, handler, published, subscriptions, connect, inventory, sensors, configs, options, advance, timers};
     }
     await test('discovery advertises configured covers only with unchanged commands', async () => {
         const h = discoveryHarness(); h.connect();
@@ -360,14 +377,19 @@ async function runTests(sources) {
         assert(h.subscriptions.includes('homeassistant/status'), 'HA birth subscription');
         assert(h.subscriptions.includes(h.bridge.discoveryTopicRoot + '+/config'), 'own retained config subscription');
     });
-    await test('HA availability follows Telnet and uses an MQTT last will', async () => {
+    await test('HA availability buffers Telnet outages for sixty seconds', async () => {
         const h = discoveryHarness(); h.connect();
         h.inventory({1: {number: 1, name: 'Living', state: 75}});
         equal(h.options.will, {topic: h.bridge.availabilityTopic, payload: 'OFFLINE', retain: true, qos: 1}, 'last will');
         h.handler.connected = false; h.handler.emit('connection', false);
+        await h.advance(59999);
         let availability = h.published.filter(x => x.topic === h.bridge.availabilityTopic);
+        equal(availability[availability.length - 1].payload, 'ONLINE', 'short outage buffered');
+        await h.advance(1);
+        availability = h.published.filter(x => x.topic === h.bridge.availabilityTopic);
         equal(availability[availability.length - 1].payload, 'OFFLINE', 'Telnet outage');
         h.handler.connected = true; h.handler.emit('connection', true);
+        h.handler.emit('response');
         availability = h.published.filter(x => x.topic === h.bridge.availabilityTopic);
         equal(availability[availability.length - 1].payload, 'ONLINE', 'Telnet recovery');
     });
@@ -380,6 +402,139 @@ async function runTests(sources) {
         h.client.emit('message', 'control/heytech/shutter.1', Buffer.from('down'));
         h.client.emit('message', 'control/heytech/shutter.1', Buffer.from('42percent'));
         equal(delivered, [['shutter.1', 'down'], ['shutter.1', '42percent']], 'existing command dispatch');
+    });
+    await test('short outage recovery produces no availability flap or repeated online announcements', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({1: {number: 1, name: 'Living', state: 75}});
+        const start = h.published.length;
+        h.handler.connected = false; h.handler.emit('connection', false);
+        await h.advance(30000);
+        h.handler.connected = true; h.handler.emit('connection', true); h.handler.emit('response');
+        await h.advance(90000);
+        h.inventory({1: {number: 1, name: 'Living', state: 75}});
+        equal(h.published.slice(start).filter(x => x.topic === h.bridge.availabilityTopic).length, 0, 'no flapping');
+        equal(h.timers.size, 0, 'grace timer cleared');
+    });
+    await test('TCP reconnects without controller responses cannot extend the grace period', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({});
+        h.handler.connected = false; h.handler.emit('connection', false);
+        for (let i = 0; i < 6; i++) {
+            await h.advance(10000);
+            h.handler.connected = true; h.handler.emit('connection', true);
+            h.handler.connected = false; h.handler.emit('connection', false);
+        }
+        const states = h.published.filter(x => x.topic === h.bridge.availabilityTopic);
+        equal(states[states.length - 1].payload, 'OFFLINE', 'continuous absence exceeds grace');
+    });
+    await test('unanswered queries on a silent socket become unavailable and stop dispatch', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({});
+        let disconnected = false;
+        h.handler.onDisconnected = () => { disconnected = true; h.handler.connected = false; h.handler.emit('connection', false); };
+        h.handler.emit('request');
+        await h.advance(30000); h.handler.emit('request');
+        await h.advance(30000);
+        assert(disconnected, 'silent connection marked disconnected for command queue');
+        equal(h.published.filter(x => x.topic === h.bridge.availabilityTopic).pop().payload, 'OFFLINE', 'unavailable');
+    });
+    await test('controller responses cancel pending request timeouts', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({});
+        h.handler.emit('request'); await h.advance(59000); h.handler.emit('response'); await h.advance(61000);
+        equal(h.published.filter(x => x.topic === h.bridge.availabilityTopic).pop().payload, 'ONLINE', 'responding controller stays available');
+        h.handler.emit('request'); h.bridge.shutdown(); equal(h.timers.size, 0, 'shutdown cancels timer');
+    });
+    await test('probes keep retrying after prolonged silence without declaring a recovery', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({}); let failures = 0;
+        h.handler.onDisconnected = () => { failures++; h.handler.connected = false; h.handler.emit('connection', false); };
+        h.handler.emit('request'); await h.advance(60000);
+        equal(failures, 1, 'initial response timeout');
+        h.handler.connected = true; h.handler.emit('connection', true); h.handler.emit('request');
+        await h.advance(10000); equal(failures, 2, 'retry probe timed out');
+        equal(h.published.filter(x => x.topic === h.bridge.availabilityTopic).pop().payload, 'OFFLINE', 'TCP recovery is not a response');
+        h.handler.connected = true; h.handler.emit('request'); await h.advance(2000); h.handler.emit('response');
+        equal(h.published.filter(x => x.topic === h.bridge.availabilityTopic).pop().payload, 'ONLINE', 'actual answer restores availability');
+        await h.advance(20000); equal(failures, 2, 'probe timeout cancelled');
+    });
+    await test('sensors with real values are discovered on the same HA device', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({1: {number: 1, name: 'Living', state: 75}});
+        h.sensors({
+            temp_outdoor: {name: 'Outdoor temperature', state: '-2.5'},
+            humidity: {name: 'Humidity', state: 50},
+            wind_actual: {name: 'Wind', state: 0},
+            bri_actual: {name: 'Light', state: 0},
+            bri_actual_sensor_byte: {name: 'Raw light', state: 0},
+            rain: {name: 'Rain', state: false},
+            alarm: {name: 'Alarm', state: true},
+            missing: {name: 'Missing', state: 999, present: false},
+            empty: {name: 'Empty', state: ''},
+            not_a_value: {name: 'No value', state: null}
+        });
+        const configs = h.configs().map(x => ({topic: x.topic, ...JSON.parse(x.payload)}));
+        equal(configs.length, 8, 'one cover and seven sensors');
+        assert(configs.every(x => x.device.identifiers[0] === h.bridge.discoveryId), 'same device');
+        equal(configs.find(x => x.name === 'Outdoor temperature').unit_of_measurement, '°C', 'temperature');
+        equal(configs.find(x => x.name === 'Humidity').unit_of_measurement, '%', 'humidity');
+        equal(configs.find(x => x.name === 'Wind').unit_of_measurement, 'km/h', 'wind');
+        equal(configs.find(x => x.name === 'Light').unit_of_measurement, 'lx', 'illuminance');
+        equal(configs.find(x => x.name === 'Raw light').entity_category, 'diagnostic', 'raw reading');
+        const rain = configs.find(x => x.name === 'Rain');
+        assert(rain.topic.includes('/binary_sensor/'), 'boolean sensor');
+        equal([rain.payload_on, rain.payload_off], ['ON', 'OFF'], 'boolean states');
+        const snapshot = JSON.parse(h.published.filter(x => x.topic === h.bridge.sensorStateTopic).pop().payload);
+        equal(snapshot.temp_outdoor.state, -2.5, 'numeric string normalized for HA');
+        equal(snapshot.wind_actual.state, 0, 'zero preserved'); equal(snapshot.rain.state, false, 'false preserved');
+        assert(!('missing' in snapshot) && !('empty' in snapshot), 'no dummy sensor values');
+    });
+    await test('sensor discovery works without covers and stale families wait for their own inventory', async () => {
+        const h = discoveryHarness(); h.connect();
+        const oldCover = h.bridge.discoveryTopicRoot + 'shutter_1/config';
+        h.client.emit('message', oldCover, Buffer.from('{}'));
+        h.sensors({wind_actual: {name: 'Wind', state: 0}});
+        equal(h.configs().length, 1, 'sensor-only device');
+        assert(!h.published.some(x => x.topic === oldCover && x.payload === ''), 'unknown cover inventory untouched');
+        const sensorTopic = h.configs()[0].topic;
+        h.sensors({wind_actual: {name: 'Wind', state: 999, present: false}});
+        assert(h.published.some(x => x.topic === sensorTopic && x.payload === ''), 'missing sensor removed');
+        h.inventory({}); assert(h.published.some(x => x.topic === oldCover && x.payload === ''), 'known empty covers cleaned');
+    });
+    await test('sensor snapshots are restored on HA birth and MQTT reconnect', async () => {
+        const h = discoveryHarness(); h.connect(); h.sensors({humidity: {name: 'Humidity', state: 25}});
+        const oldCount = h.configs().length;
+        h.client.emit('message', 'homeassistant/status', Buffer.from('online'));
+        equal(h.configs().length, oldCount + 1, 'HA birth');
+        h.client.connected = false; h.sensors({humidity: {name: 'Humidity', state: 30}}); h.connect();
+        const snapshot = h.published.filter(x => x.topic === h.bridge.sensorStateTopic).pop();
+        equal(JSON.parse(snapshot.payload).humidity.state, 30, 'latest sensor state');
+        assert(h.subscriptions.includes(h.bridge.sensorTopicRoot + '+/config'), 'sensor subscription');
+        assert(h.subscriptions.includes(h.bridge.binarySensorTopicRoot + '+/config'), 'binary sensor subscription');
+    });
+    await test('MQTT commands during buffered outage are queued and dispatched once in order', async () => {
+        const target = harness(); target.online();
+        target.bridge.processIncomingData('start_smn01,Living,1,\r\nende_smn\r\nstart_stistart_sfi8.027oende_sfi');
+        await target.advance(10001);
+        const h = discoveryHarness({}, target.bridge); h.connect(); h.inventory({1: {number: 1, name: 'Living', state: 75}});
+        target.bridge.onDisconnected();
+        h.client.emit('message', 'control/heytech/shutter.1', Buffer.from('down'));
+        h.client.emit('message', 'control/heytech/shutter.1', Buffer.from('stop'));
+        await microtasks(); equal(target.bridge.commandQueue.length, 2, 'queued while HA remains available');
+        equal(target.writes.length, 0, 'nothing sent to disconnected controller');
+        await h.advance(30000);
+        equal(h.published.filter(x => x.topic === h.bridge.availabilityTopic).pop().payload, 'ONLINE', 'available during grace');
+        target.online(); target.bridge.firstRunDone = () => true;
+        await target.bridge.onConnected(); target.bridge.emit('response');
+        await target.advance(1000);
+        equal(target.writes.filter(x => x.includes('\rdown\r')).length, 1, 'one down');
+        equal(target.writes.filter(x => x.includes('\roff\r')).length, 1, 'one stop');
+        assert(target.writes.findIndex(x => x.includes('\rdown\r')) < target.writes.findIndex(x => x.includes('\roff\r')), 'FIFO');
+        equal(target.bridge.commandQueue.length, 0, 'queue drained');
+    });
+    await test('climate sentinel values are excluded and zero readings remain present', async () => {
+        const h = harness();
+        h.bridge.writeKlima(['0', '999', '999', '999', '999', '12', '3', '9', '15', '0', '999', '999', '0', '0', '0', '0']);
+        equal(h.bridge.config.sensor.temp_outdoor.present, true, 'outdoor thermometer');
+        equal(h.bridge.config.sensor.wind_maximum.present, false, 'missing wind maximum');
+        equal(h.bridge.config.sensor.alarm.present, false, 'missing alarm input');
+        equal(h.bridge.config.sensor.rain.present, true, 'dry rain sensor valid');
+        equal(h.bridge.config.sensor.bri_average_hey.state, 0, 'zero average illuminance');
+        equal(h.bridge.config.sensor.bri_actual.state, 0, 'zero illuminance');
     });
     return passed;
 }

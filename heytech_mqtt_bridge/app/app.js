@@ -33,6 +33,7 @@ let shuttingDown = false;
 function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    mqttHandler.shutdown();
     if (mqttHandler.mqttClient && mqttHandler.mqttClient.connected) {
         mqttHandler.mqttClient.publish(mqttHandler.availabilityTopic, 'OFFLINE', {retain: true, qos: 0});
     }

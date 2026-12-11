@@ -177,6 +177,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
         // Mask authentication only in the log; the transmitted bytes are unchanged.
         const logged = cmd.replace(/(rsc\r)[^\r]*(\r)/g, '$1[redacted]$2');
         this.log.debug('Sent: ' + logged);
+        if (/(?:^|\r)(?:sss|sop|skd|smo|sdt|sfi|smc|smn)\r/.test(cmd)) this.emit('request');
         return true;
     }
 
@@ -185,6 +186,9 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
         // A timed movement interrupted by a lost connection must stop before new work.
         this.flushPendingStops();
         this.drainCommands();
+        if (readSop && readSkd && readSmo && readSmc && readSfi && readSmn) {
+            this.sendeRefreshBefehl().catch(error => this.log.error('Reconnect refresh: ' + error.message));
+        }
         while (this.connected && this.socket === activeSocket && !this.stopping && !this.firstRunDone()) {
             await this.runCommand(() => {
                 if (this.socket !== activeSocket) return;
@@ -318,6 +322,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
             }
             try {
                 this.processFrame(frame);
+                this.emit('response');
             } catch (error) {
                 this.log.warn('Invalid Telnet frame: ' + error.message);
             }
@@ -726,12 +731,12 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 } else {
                     const resultLuxCustom = this.calculateLuxValueCustom(data[0]);
                 
-                    if (resultLuxCustom > 0) {
+                    if (resultLuxCustom > 0 || Number(data[0]) === 0) {
                         this.setState('sensor','bri_actual', resultLuxCustom);
                     }
 
                     const resultLuxHeytech = this.calculateLuxValueBasedOnHeytech(data[0]);
-                    if (resultLuxHeytech > 0) {
+                    if (resultLuxHeytech >= 0) {
                         this.setState('sensor','bri_actual_hey', resultLuxHeytech);
                     }
                 }
@@ -744,7 +749,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                     state: parseInt(data[14])
                 });
                 const resultLuxHeytech = this.calculateLuxValueBasedOnHeytech(data[14]);
-                if (resultLuxHeytech > 0) {
+                if (resultLuxHeytech >= 0) {
                     this.updateInventory('sensor','bri_average_hey',{
                         name: 'Average brightness as in Heytech App',
                         unit: 'lux',
@@ -758,7 +763,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 });
 
                 const resultLuxCustom = this.calculateLuxValueCustom(data[14]);
-                if (resultLuxCustom > 0) {
+                if (resultLuxCustom > 0 || Number(data[14]) === 0) {
                     this.setState('sensor','bri_average', resultLuxCustom);
                 }
             }
@@ -860,7 +865,24 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
             }
 
         });
+        const present = {
+            bri_actual: data[0] !== '999', bri_actual_hey: data[0] !== '999', bri_actual_sensor_byte: data[0] !== '999',
+            bri_average: data[14] !== '999', bri_average_hey: data[14] !== '999', bri_average_byte: data[14] !== '999',
+            temp_indoor: data[1] !== '999',
+            temp_indoor_min: data[1] !== '999' && data[3] !== '999',
+            temp_indoor_max: data[1] !== '999' && data[4] !== '999',
+            temp_outdoor: data[5] !== '999',
+            temp_outdoor_min: data[5] !== '999' && data[7] !== '999',
+            temp_outdoor_max: data[5] !== '999' && data[8] !== '999',
+            wind_actual: data[9] !== '999', wind_maximum: data[10] !== '999',
+            alarm: data[11] !== '999', rain: data[12] !== '999',
+            humidity: data[15] !== '999' && data[15] !== '0'
+        };
+        for (const [id, sensor] of Object.entries(this.config.sensor)) {
+            if (id in present) sensor.present = present[id];
+        }
         this.log.info(this.getStates('sensor'));
+        this.triggerSensorMessage();
 
     }
 

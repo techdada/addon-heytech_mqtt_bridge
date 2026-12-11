@@ -1,3 +1,13 @@
+## 1.3.0
+
+- Kurze Controller-Ausfälle werden für 60 Sekunden abgefedert: HA behält Verfügbarkeit und letzte Werte.
+- Gültige Controller-Antworten beenden die Schonfrist; reine TCP-Reconnects verlängern sie nicht.
+- Unbeantwortete Anfragen führen nach 60 Sekunden zu „nicht verfügbar“ und erneuten Verbindungsversuchen.
+- Befehle bleiben bei getrennter Steuerung in der begrenzten FIFO-Warteschlange und werden nach Wiederverbindung abgearbeitet.
+- Sensoren mit gültigen Messwerten werden im selben HA-Gerät automatisch entdeckt, einschließlich Regen und Alarm als Binärsensoren.
+- Fehlende Sensorwerte werden ausgeschlossen; gültige Nullwerte werden übernommen. Sensorzustände werden nach jedem Klima-Update veröffentlicht.
+- Nach einer bereits initialisierten Telnet-Wiederverbindung wird die Steuerung mit dem vorhandenen Refresh-Befehl geprüft.
+
 ## 1.2.0
 
 - Eingerichtete, benannte Rollläden werden automatisch per MQTT-Discovery als Home-Assistant-Cover angelegt.

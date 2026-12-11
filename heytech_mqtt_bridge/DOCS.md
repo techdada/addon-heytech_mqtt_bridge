@@ -12,6 +12,14 @@ veröffentlicht. Leere Namen, Standardnamen wie `Motor 1` und `1 LEER`,
 Software-Gruppen, Szenen und Sensoren werden nicht als Cover angelegt.
 Die instabilen Tilt-Funktionen werden nicht als HA-Lamellensteuerung angeboten.
 
+Sensoren mit tatsächlich gelieferten, gültigen Werten werden im selben Gerät
+angelegt: Temperatur, Feuchte, Wind, Helligkeit und gelieferte Rohwerte als
+Sensoren, Regen und Alarm als Binärsensoren. Nullwerte und `false` sind gültig.
+Leere, nicht numerische oder vom Controller als fehlend gemeldete Werte werden
+nicht angeboten. Sensorzustände werden nach jedem Klima-Update veröffentlicht.
+Discovery verwendet dafür zusätzlich die Komponenten `sensor` und
+`binary_sensor`; die Geräteidentität bleibt dieselbe wie bei den Rollläden.
+
 Discovery verwendet standardmäßig `homeassistant/cover/.../config`.
 Bei einem anderen Discovery-Präfix in HA muss `discovery_prefix` im Add-on
 entsprechend angepasst werden. Konfigurationen bleiben beim Broker gespeichert
@@ -25,17 +33,39 @@ Kanalnummer ab und bleiben bei Umbenennung eines Rollladens stabil. Änderungen
 der Topic-Wurzeln erzeugen eine neue Geräteidentität; alte Discovery-Einträge
 der bisherigen Topic-Wurzeln müssen dann separat entfernt werden.
 
-Die bisherigen MQTT-Topics und Payloads bleiben unverändert. Für HA kommen
-zwei zusätzliche Topics unter `state_topic_root` hinzu:
+Die bisherigen MQTT-Topics und Steuer-Payloads bleiben unverändert. Das
+Sensorinventar enthält zusätzlich das Merkmal `present` zur Kennzeichnung
+fehlender Messwerte. Für HA gibt es folgende zusätzliche Topics unter
+`state_topic_root`:
 
 - `homeassistant/shutters`: gespeicherte Kopie des letzten Rollladeninventars
   einschließlich Positionen, damit HA sie nach einem Neustart wieder erhält.
-- `homeassistant/availability`: `ONLINE` nach eingelesenem Inventar und bei
-  bestehender Telnet-Verbindung, sonst `OFFLINE`. Bei einem MQTT-Verbindungs-
-  oder Prozessausfall veröffentlicht der Broker den `OFFLINE`-Last-Will.
+- `homeassistant/sensors`: gespeicherte Kopie der gültigen Sensorwerte.
+- `homeassistant/availability`: `ONLINE` nach eingelesenem Inventar und einer
+  bestätigten Controller-Antwort. Kurze Controller-Ausfälle werden abgefedert,
+  erst nach 60 Sekunden ohne Antwort wird `OFFLINE` gemeldet. Bei einem
+  MQTT-Verbindungs- oder Prozessausfall veröffentlicht der Broker weiterhin
+  den `OFFLINE`-Last-Will.
+
+Die 60-Sekunden-Frist beginnt beim Telnet-Abbruch oder bei der ersten
+unbeantworteten Anfrage. Reine TCP-Reconnects und weitere unbeantwortete
+Anfragen setzen diese Frist nicht zurück; eine gültige Antwort dagegen schon.
+Im Leerlauf ohne ausstehende Anfrage gibt es keinen künstlichen Timeout.
+Nach einer bereits initialisierten Wiederverbindung wird der vorhandene
+Klima-Refresh-Befehl zur Prüfung verwendet. Bleibt ein Socket stumm, wird er nach
+dem Timeout als getrennt behandelt, damit Befehle in der Warteschlange bleiben.
+
+Während der Schonfrist behält HA die letzten Werte und zeigt das Gerät weiter
+als verfügbar. Befehle an die getrennte Steuerung werden in der vorhandenen
+FIFO-Warteschlange gepuffert, nach Wiederverbindung einmalig in Reihenfolge
+ausgeführt und nicht einfach verworfen. Die Grenze bleibt bei 256 wartenden
+Befehlen. Auch nach Ablauf der Schonfrist bleiben bereits wartende Befehle bis
+zur Wiederverbindung erhalten; ein Add-on-Neustart verwirft die Speicher-Queue.
 
 Die Prozentposition entspricht weiterhin 0 = geschlossen und 100 = geöffnet.
-Die bestehenden Statusabfragen und Telnet-Befehlsfolgen werden nicht verändert.
+Die bestehenden Telnet-Befehlsfolgen bleiben unverändert; nach einer
+Wiederverbindung kommt die beschriebene Prüfung mit dem vorhandenen
+Refresh-Befehl hinzu.
 
 ## Steuerbefehle
 
