@@ -23,6 +23,10 @@ export mqttpass=$(get_config 'mqttpass')
 export control_topic_root=$(get_config 'control_topic_root')
 echo "Control topic: ${control_topic_root}."
 export state_topic_root=$(get_config 'state_topic_root')
+export discovery_prefix=$(get_config 'discovery_prefix')
+if [ "$discovery_prefix" = "null" ] || [ -z "$discovery_prefix" ]; then
+  export discovery_prefix="homeassistant"
+fi
 echo "State topic: ${state_topic_root}."
 export debug=$(get_config 'debug')
 [ "$debug" == "on" ] && echo "---- DEBUG -----"

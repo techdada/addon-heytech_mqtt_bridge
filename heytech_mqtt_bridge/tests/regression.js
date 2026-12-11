@@ -10,7 +10,7 @@ async function runTests(sources) {
     class Emitter {
         constructor() { this.events = new Map(); }
         on(name, fn) { if (!this.events.has(name)) this.events.set(name, []); this.events.get(name).push(fn); return this; }
-        emit(name, ...args) { for (const fn of this.events.get(name) || []) fn(...args); return true; }
+        emit(name, ...args) { for (const fn of this.events.get(name) || []) fn.apply(this, args); return true; }
     }
     const microtasks = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
     function harness() {
@@ -244,7 +244,7 @@ async function runTests(sources) {
         eventHandler.on('ready', () => ready++);
         eventHandler.on('message', () => { delivered++; throw new Error('bad handler'); });
         const module = {exports: {}};
-        new Function('require', 'module', sources.mqtt)(name => ({mqtt: {connect() { connects++; return client; }}, fs: {}, events: Emitter}[name]), module);
+        new Function('require', 'module', sources.mqtt)(name => ({mqtt: {connect() { connects++; return client; }}, fs: {}, events: Emitter, crypto: require('crypto')}[name]), module);
         const mqtt = new module.exports({handler: eventHandler, config: {host: 'broker', control_topic_root: 'cmd', state_topic_root: 'state'}});
         mqtt.log = {warn() {}, error() {}, info() {}};
         mqtt.connect(); client.emit('connect'); client.emit('error', new Error('offline')); client.emit('connect'); mqtt.connect();
@@ -254,6 +254,132 @@ async function runTests(sources) {
         mqtt.processMessage('cmd/shutter.1', Buffer.from('x'.repeat(4097)));
         mqtt.processMessage('cmd/shutter.1', Buffer.from('null'));
         equal(delivered, 1, 'invalid payload rejected');
+    });
+    function discoveryHarness(config = {}) {
+        const client = new Emitter(), handler = new Emitter();
+        const published = [], subscriptions = [];
+        let options;
+        client.connected = false;
+        client.publish = (topic, payload, opts, callback) => {
+            published.push({topic, payload, opts});
+            if (callback) callback();
+        };
+        client.subscribe = topic => subscriptions.push(topic);
+        handler.connected = true;
+        handler.setCommunicator = () => {};
+        handler.on('ready', () => { throw new Error('MQTT must not restart Telnet'); });
+        const module = {exports: {}};
+        new Function('require', 'module', sources.mqtt)(name => ({
+            mqtt: {connect(host, opts) { options = opts; return client; }},
+            fs: {}, events: Emitter, crypto: require('crypto')
+        }[name]), module);
+        const bridge = new module.exports({handler, config: {
+            host: 'broker', control_topic_root: 'control/heytech', state_topic_root: 'sensors/heytech', ...config
+        }});
+        bridge.log = {info() {}, error() {}, warn() {}};
+        bridge.connect();
+        function connect() { client.connected = true; client.emit('connect'); }
+        function inventory(value) { bridge.emit('message', 'shutters', JSON.stringify(value)); }
+        function configs() { return published.filter(x => x.topic.endsWith('/config') && x.payload !== ''); }
+        return {bridge, client, handler, published, subscriptions, connect, inventory, configs, options};
+    }
+    await test('discovery advertises configured covers only with unchanged commands', async () => {
+        const h = discoveryHarness(); h.connect();
+        h.inventory({
+            1: {number: 1, name: 'Wohnzimmer', state: 75},
+            2: {number: 2, name: 'Motor 2', state: 0},
+            3: {number: 3, name: '3 LEER', state: 0},
+            4: {number: 4, name: '  ', state: 0},
+            65: {number: 65, name: 'Scene', state: 0},
+            invalid: {number: 5, name: 'Invalid key', state: 0}
+        });
+        equal(h.configs().length, 1, 'only named configured shutter');
+        const message = h.configs()[0], config = JSON.parse(message.payload);
+        equal(message.opts, {retain: true, qos: 1}, 'retained discovery');
+        equal(config.command_topic, 'control/heytech/shutter.1', 'existing command topic');
+        equal([config.payload_open, config.payload_close, config.payload_stop], ['up', 'down', 'stop'], 'existing commands');
+        equal(config.set_position_template, '{{ position | int }}percent', 'existing percent command');
+        equal([config.position_closed, config.position_open], [0, 100], 'position direction');
+        assert(config.position_template.includes("['1']['state']"), 'JSON channel lookup');
+        assert(!('tilt_command_topic' in config), 'no unreliable tilt advertised');
+        assert(!config.retain, 'movement commands are never retained');
+        assert(h.published.some(x => x.topic === 'sensors/heytech/shutters' && x.opts === undefined), 'legacy state publication unchanged');
+        assert(h.published.some(x => x.topic === config.position_topic && x.opts.retain), 'retained HA position snapshot');
+    });
+    await test('discovery IDs survive renaming and duplicate configs are suppressed', async () => {
+        const h = discoveryHarness(); h.connect();
+        h.inventory({1: {number: 1, name: 'Old name', state: 0}});
+        const original = JSON.parse(h.configs()[0].payload);
+        h.inventory({1: {number: 1, name: 'Old name', state: 80}});
+        equal(h.configs().length, 1, 'position changes do not republish configuration');
+        h.inventory({1: {number: 1, name: 'New name', state: 80}});
+        equal(h.configs().length, 2, 'rename updates discovery');
+        equal(JSON.parse(h.configs()[1].payload).unique_id, original.unique_id, 'stable identity');
+        const restart = discoveryHarness();
+        equal(restart.bridge.discoveryId, h.bridge.discoveryId, 'stable across process restart');
+        const other = discoveryHarness({state_topic_root: 'other/bridge'});
+        assert(other.bridge.discoveryId !== h.bridge.discoveryId, 'different installations isolated');
+    });
+    await test('removed or reset channels clear retained discovery', async () => {
+        const h = discoveryHarness(); h.connect();
+        h.inventory({1: {number: 1, name: 'Living', state: 0}});
+        const topic = h.configs()[0].topic;
+        h.inventory({1: {number: 1, name: 'Motor 1', state: 0}});
+        assert(h.published.some(x => x.topic === topic && x.payload === '' && x.opts.retain), 'removed entity cleared');
+        equal(h.bridge.discoveryConfigs.size, 0, 'no default-name entities');
+    });
+    await test('stale retained configs from a previous run are cleaned only after inventory', async () => {
+        const h = discoveryHarness(); h.connect();
+        const stale = h.bridge.discoveryTopicRoot + 'shutter_9/config';
+        h.client.emit('message', stale, Buffer.from('{"name":"Removed"}'));
+        assert(!h.published.some(x => x.payload === ''), 'no deletion before inventory is known');
+        h.inventory({});
+        assert(h.published.some(x => x.topic === stale && x.payload === ''), 'old retained entity removed');
+        const unrelated = 'homeassistant/cover/another_bridge/shutter_1/config';
+        h.client.emit('message', unrelated, Buffer.from('{}'));
+        assert(!h.published.some(x => x.topic === unrelated && x.payload === ''), 'other devices untouched');
+    });
+    await test('late retained configs are removed after the current inventory', async () => {
+        const h = discoveryHarness(); h.connect(); h.inventory({});
+        const stale = h.bridge.discoveryTopicRoot + 'shutter_9/config';
+        h.client.emit('message', stale, Buffer.from('{"name":"Removed"}'));
+        assert(h.published.some(x => x.topic === stale && x.payload === ''), 'late replay cleaned');
+    });
+    await test('HA and MQTT restarts replay discovery and cached state without Telnet restart', async () => {
+        const h = discoveryHarness();
+        h.inventory({1: {number: 1, name: 'Living', state: 75}});
+        equal(h.configs().length, 0, 'discovery waits for MQTT connection');
+        h.connect(); equal(h.configs().length, 1, 'cached inventory advertised');
+        h.client.emit('message', 'homeassistant/status', Buffer.from('online'));
+        equal(h.configs().length, 2, 'HA birth triggers discovery');
+        h.client.connected = false;
+        h.inventory({1: {number: 1, name: 'Living', state: 30}});
+        h.connect(); equal(h.configs().length, 3, 'broker reconnect triggers discovery');
+        const snapshots = h.published.filter(x => x.topic === h.bridge.discoveryStateTopic);
+        equal(JSON.parse(snapshots[snapshots.length - 1].payload)['1'].state, 30, 'latest position restored');
+        assert(h.subscriptions.includes('homeassistant/status'), 'HA birth subscription');
+        assert(h.subscriptions.includes(h.bridge.discoveryTopicRoot + '+/config'), 'own retained config subscription');
+    });
+    await test('HA availability follows Telnet and uses an MQTT last will', async () => {
+        const h = discoveryHarness(); h.connect();
+        h.inventory({1: {number: 1, name: 'Living', state: 75}});
+        equal(h.options.will, {topic: h.bridge.availabilityTopic, payload: 'OFFLINE', retain: true, qos: 1}, 'last will');
+        h.handler.connected = false; h.handler.emit('connection', false);
+        let availability = h.published.filter(x => x.topic === h.bridge.availabilityTopic);
+        equal(availability[availability.length - 1].payload, 'OFFLINE', 'Telnet outage');
+        h.handler.connected = true; h.handler.emit('connection', true);
+        availability = h.published.filter(x => x.topic === h.bridge.availabilityTopic);
+        equal(availability[availability.length - 1].payload, 'ONLINE', 'Telnet recovery');
+    });
+    await test('custom discovery prefix and valid cover commands', async () => {
+        const h = discoveryHarness({discovery_prefix: 'custom_ha'}); h.connect();
+        h.inventory({1: {number: 1, name: 'Living', state: 100}});
+        assert(h.configs()[0].topic.startsWith('custom_ha/cover/'), 'custom prefix');
+        const delivered = [];
+        h.handler.on('message', (...args) => delivered.push(args));
+        h.client.emit('message', 'control/heytech/shutter.1', Buffer.from('down'));
+        h.client.emit('message', 'control/heytech/shutter.1', Buffer.from('42percent'));
+        equal(delivered, [['shutter.1', 'down'], ['shutter.1', '42percent']], 'existing command dispatch');
     });
     return passed;
 }

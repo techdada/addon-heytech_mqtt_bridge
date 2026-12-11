@@ -1,6 +1,6 @@
 ---
 name: Heytech MQTT Bridge
-version: 1.1.1
+version: 1.2.0
 slug: heytech_mqtt_bridge
 description: Konvertiert MQTT Messages in ein proprietäres Protokoll
 arch:
@@ -24,6 +24,7 @@ options:
   mqttpass: "wereulf"
   control_topic_root: "control/heytech"
   state_topic_root: "sensors/heytech"
+  discovery_prefix: "homeassistant"
   debug: "off"
 schema:
   heyhost: str
@@ -36,4 +37,5 @@ schema:
   mqttpass: password
   control_topic_root: str
   state_topic_root: str
+  discovery_prefix: str
   debug: str

@@ -19,6 +19,7 @@ let mqttHandler = new MqttHandler({
         "cafile": process.env.mqttcafile,
         "control_topic_root": process.env.control_topic_root,
         "state_topic_root": process.env.state_topic_root,
+        "discovery_prefix": process.env.discovery_prefix || 'homeassistant',
         "debug": process.env.debug
     },
     "handler": Heytech
@@ -32,8 +33,11 @@ let shuttingDown = false;
 function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    if (mqttHandler.mqttClient && mqttHandler.mqttClient.connected) {
+        mqttHandler.mqttClient.publish(mqttHandler.availabilityTopic, 'OFFLINE', {retain: true, qos: 0});
+    }
     Heytech.onUnload(() => {
-        if (mqttHandler.mqttClient) mqttHandler.mqttClient.end(true);
+        if (mqttHandler.mqttClient) mqttHandler.mqttClient.end(!mqttHandler.mqttClient.connected);
     });
 }
 process.once('SIGTERM', shutdown);

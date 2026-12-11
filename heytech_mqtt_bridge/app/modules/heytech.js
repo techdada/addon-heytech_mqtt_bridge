@@ -137,6 +137,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 if (this.socket !== socket || this.stopping) return;
                 this.connected = true;
                 this.connecting = false;
+                this.emit('connection', true);
                 this.log.debug('Connected to Telnet server');
                 this.onConnected().catch(error => this.log.error('Telnet initialization: ' + error.message));
             });
@@ -251,6 +252,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
         this.clearStatusPolling();
         this.connected = false;
         this.connecting = false;
+        this.emit('connection', false);
         this.receivedBuffer = '';
         if (error) this.log.error('Telnet disconnect: ' + error.message);
         if (!this.stopping && this.reconnectTimeout === null) {

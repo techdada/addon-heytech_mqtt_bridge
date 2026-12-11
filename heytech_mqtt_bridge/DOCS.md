@@ -1,5 +1,44 @@
 # Befehle und Fehlerbehandlung
 
+## Automatische Home-Assistant-Erkennung
+
+Wenn Home Assistant mit demselben MQTT-Broker verbunden ist und MQTT-Discovery
+aktiviert ist, werden eingerichtete, benannte Rollläden automatisch als
+Cover-Entitäten unter dem Gerät „HEYtech Rollladensteuerung“ angelegt. Eine
+manuelle YAML-Konfiguration der einzelnen Rollläden ist nicht erforderlich.
+
+Nur Rollladenkanäle aus dem vollständig eingelesenen Inventar werden
+veröffentlicht. Leere Namen, Standardnamen wie `Motor 1` und `1 LEER`,
+Software-Gruppen, Szenen und Sensoren werden nicht als Cover angelegt.
+Die instabilen Tilt-Funktionen werden nicht als HA-Lamellensteuerung angeboten.
+
+Discovery verwendet standardmäßig `homeassistant/cover/.../config`.
+Bei einem anderen Discovery-Präfix in HA muss `discovery_prefix` im Add-on
+entsprechend angepasst werden. Konfigurationen bleiben beim Broker gespeichert
+und werden bei MQTT-Wiederverbindung sowie bei der Standard-HA-Startnachricht
+`homeassistant/status = online` erneut veröffentlicht. Entfernte Kanäle werden
+nach erneutem Einlesen des Inventars beim Add-on-Neustart auch aus der eigenen
+gespeicherten Discovery entfernt; fremde Discovery-Einträge bleiben unberührt.
+
+Entitäts-IDs hängen von den konfigurierten Steuer-/Status-Topic-Wurzeln und der
+Kanalnummer ab und bleiben bei Umbenennung eines Rollladens stabil. Änderungen
+der Topic-Wurzeln erzeugen eine neue Geräteidentität; alte Discovery-Einträge
+der bisherigen Topic-Wurzeln müssen dann separat entfernt werden.
+
+Die bisherigen MQTT-Topics und Payloads bleiben unverändert. Für HA kommen
+zwei zusätzliche Topics unter `state_topic_root` hinzu:
+
+- `homeassistant/shutters`: gespeicherte Kopie des letzten Rollladeninventars
+  einschließlich Positionen, damit HA sie nach einem Neustart wieder erhält.
+- `homeassistant/availability`: `ONLINE` nach eingelesenem Inventar und bei
+  bestehender Telnet-Verbindung, sonst `OFFLINE`. Bei einem MQTT-Verbindungs-
+  oder Prozessausfall veröffentlicht der Broker den `OFFLINE`-Last-Will.
+
+Die Prozentposition entspricht weiterhin 0 = geschlossen und 100 = geöffnet.
+Die bestehenden Statusabfragen und Telnet-Befehlsfolgen werden nicht verändert.
+
+## Steuerbefehle
+
 Die MQTT-Topics bleiben konfigurierbar über `control_topic_root` und
 `state_topic_root`. Ein Steuer-Topic endet zum Beispiel auf `shutter.1` oder
 `shutter.Wohnzimmer`.

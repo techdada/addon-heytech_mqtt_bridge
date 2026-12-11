@@ -1,3 +1,12 @@
+## 1.2.0
+
+- Eingerichtete, benannte Rollläden werden automatisch per MQTT-Discovery als Home-Assistant-Cover angelegt.
+- Auf, Ab, Stopp und Prozentpositionen verwenden die bestehenden Steuerbefehle.
+- Discovery und Positionen werden nach MQTT- und Home-Assistant-Neustarts erneut bereitgestellt.
+- Entfernte oder auf Standardnamen zurückgesetzte Kanäle werden aus der eigenen Discovery entfernt.
+- Die HA-Verfügbarkeit folgt der Telnet-Verbindung; ein MQTT-Last-Will meldet einen Bridge-Ausfall.
+- Discovery-Präfix ist über `discovery_prefix` konfigurierbar, standardmäßig `homeassistant`.
+
 ## 1.1.1
 
 - Rollladenstatus wird nur beim ersten Empfang und bei geänderten Werten protokolliert.
