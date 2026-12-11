@@ -62,9 +62,9 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 this.log.debug = function (text) { } ;
             }
         }
-        this.log.info = function (text) { console.info(new Date().toLocaleString("sv-SE") + text); };
-        this.log.warn = function (text) { console.log(new Date().toLocaleString("sv-SE") + text); };
-        this.log.error = function (text) { console.log(new Date().toLocaleString("sv-SE") + text); }; //function (text) { console.error(new Date() + text); };
+        this.log.info = function (text) { console.info(new Date().toLocaleString("sv-SE") + " " + text); };
+        this.log.warn = function (text) { console.log(new Date().toLocaleString("sv-SE") + " " + text); };
+        this.log.error = function (text) { console.log(new Date().toLocaleString("sv-SE") + " " + text); }; //function (text) { console.error(new Date() + text); };
 
         this.on('ready', this.onReady.bind(this));
         this.on('message', this.onMessage.bind(this));
@@ -136,7 +136,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 if (this.socket !== socket || this.stopping) return;
                 this.connected = true;
                 this.connecting = false;
-                this.log.info('Connected to Telnet server');
+                this.log.debug('Connected to Telnet server');
                 this.onConnected().catch(error => this.log.error('Telnet initialization: ' + error.message));
             });
             if (!this.refreshInterval) {
@@ -167,6 +167,11 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
             this.onDisconnected(error);
             throw error;
         }
+        // Include automatic stops, not only commands received through MQTT.
+        const movement = /(?:^|\r)rhb\r(\d+)\r([^\r]+)\r/.exec(cmd);
+        if (movement) this.log.info('Telnet command: channel ' + movement[1] + ' ' + movement[2]);
+        const scene = /(?:^|\r)rsa\r(\d+)\r/.exec(cmd);
+        if (scene) this.log.info('Telnet scene: ' + scene[1] + ' activate');
         // Mask authentication only in the log; the transmitted bytes are unchanged.
         const logged = cmd.replace(/(rsc\r)[^\r]*(\r)/g, '$1[redacted]$2');
         this.log.debug('Sent: ' + logged);
@@ -257,14 +262,14 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
     
     firstRunDone() {
         const result = readSop && readSkd && readSmo && readSmc && readSfi && readSmn;
-        this.log.debug('First run done?: '+(result));
+        this.log.info('First run done?: '+(result));
         if (!result) {
-            this.log.debug('read: Sop:' + readSop + ' Skd: ' + readSkd + ' Smo: ' + readSmo + ' Smc: ' + readSmc + ' Sfi: ' + readSfi + ' Smn: ' + readSmn);
+            this.log.info('read: Sop:' + readSop + ' Skd: ' + readSkd + ' Smo: ' + readSmo + ' Smc: ' + readSmc + ' Sfi: ' + readSfi + ' Smn: ' + readSmn);
         } else {
-            this.log.debug(JSON.stringify(this.config.shutter));
-            this.log.debug(JSON.stringify(this.config.group));
-            this.log.debug(JSON.stringify(this.config.scene));
-            this.log.debug(JSON.stringify(this.config.sensor));
+            this.log.info(JSON.stringify(this.config.shutter));
+            this.log.info(JSON.stringify(this.config.group));
+            this.log.info(JSON.stringify(this.config.scene));
+            this.log.info(JSON.stringify(this.config.sensor));
             this.triggerSensorMessage();
             this.triggerShutterMessage();
         }
@@ -338,7 +343,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 const statusStr = regexpResults[1].replace(ENDE_SOP, "");
                 const rolladenStatus = statusStr.split(",").slice(0, controllerChannelCount || 32);
                 lastStrings = "";
-                this.log.debug("🌡️ Rolladenstatus: " + rolladenStatus);
+                this.log.info("🌡️ Rolladenstatus: " + rolladenStatus);
     
                 if (rolladenStatus.every(value => !isNaN(value))) {
                     this.writeStatus(rolladenStatus);
@@ -360,7 +365,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 throw new Error('Invalid climate data');
             }
             lastStrings = "";
-            this.log.debug("🌡️ Klima gelesen: " + klimadaten);
+            this.log.info("🌡️ Klima gelesen: " + klimadaten);
             this.writeKlima(klimadaten);
             readSkd = true;
         }
@@ -388,7 +393,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                 lastStrings.indexOf(START_SMC) + START_SMC.length,
                 lastStrings.indexOf(ENDE_SMC, lastStrings.indexOf(START_SMC))
             );
-            this.log.debug("🎛 Number of Channels: " + noChannelStr);
+            this.log.info("🎛 Number of Channels: " + noChannelStr);
             controllerChannelCount = Number(noChannelStr);
             this.updateInventory("controller", "numberOfChannels", {
                 numberOfChannels: noChannelStr
@@ -846,7 +851,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
             }
 
         });
-        this.log.debug(this.getStates('sensor'));
+        this.log.info(this.getStates('sensor'));
 
     }
 

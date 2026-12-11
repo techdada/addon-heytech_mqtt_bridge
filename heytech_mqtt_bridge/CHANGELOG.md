@@ -1,3 +1,8 @@
+## 1.1.0
+
+- Gesendete Fahrbefehle, automatische Stopps und Szenen werden auch ohne Debug-Modus auf Info-Level protokolliert.
+- Versionsangaben von Add-on und Node.js-Anwendung vereinheitlicht.
+
 ## 1.0.11
 
 - Erkannte Kanäle werden beim Start mit Typ, Kanalnummer und Namen im normalen Log ausgegeben.
