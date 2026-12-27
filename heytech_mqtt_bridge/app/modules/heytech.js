@@ -99,6 +99,10 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
         this.statusInterval = null;
         this.statusTimeout = null;
         this.lastLoggedShutterStatus = null;
+        this.configurationOwner = null;
+        this.configurationSending = false;
+        this.positioningActive = 0;
+        this.lastSuccessfulQuery = null;
 
         const d = new Date();
         start = d.getTime();
@@ -127,6 +131,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
             this.telnet.on('error', fail);
             this.telnet.on('data', data => {
                 if (this.socket !== socket || !this.connected) return;
+                this.emit('transportData', Buffer.from(data));
                 try {
                     this.processIncomingData(data.toString());
                 } catch (error) {
@@ -161,6 +166,9 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
     }
 
     send(cmd) {
+        if (this.configurationOwner !== null && !this.configurationSending) {
+            throw new Error('Konfigurationszugriff läuft; Gerätezugriff ist gesperrt.');
+        }
         if (!this.telnet || !this.connected) return false;
         if (Array.isArray(cmd)) cmd = cmd.join('');
         try {
@@ -206,12 +214,62 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
     }
 
     runCommand(operation) {
+        if (this.configurationOwner !== null) return Promise.reject(new Error('Konfigurationszugriff läuft; Bedienbefehl wurde nicht vorgemerkt.'));
         if (this.stopping) return Promise.reject(new Error('Bridge is stopping'));
         if (this.commandQueue.length >= 256) return Promise.reject(new Error('Command queue is full'));
         const result = new Promise((resolve, reject) => this.commandQueue.push({operation, resolve, reject}));
         if (this.connected) this.drainCommands();
         else if (this.reconnectTimeout === null) this.connect();
         return result;
+    }
+
+    getConfigurationStatus() {
+        return {
+            host: this.config.host || this.config.ip,
+            connected: this.connected,
+            ready: Boolean(this.connected && readSop && readSkd && readSmo && readSmc && readSfi && readSmn),
+            model: this.config.typ || null,
+            firmware: controllerSoftwareVersion || null,
+            channels: controllerChannelCount || null,
+            lastSuccessfulQuery: this.lastSuccessfulQuery,
+            busy: this.configurationOwner !== null,
+            queuedCommands: this.commandQueue.length
+        };
+    }
+
+    async runConfigurationSession(operation) {
+        if (this.configurationOwner !== null || this.draining || this.commandQueue.length ||
+            this.pendingStops.size || this.positioningActive) {
+            throw new Error('Gerätezugriff ist beschäftigt. Bitte nach Abschluss der Bedienung erneut versuchen.');
+        }
+        if (!this.getConfigurationStatus().ready || this.stopping) {
+            throw new Error('Steuerung ist nicht verbunden oder noch nicht vollständig initialisiert.');
+        }
+        const owner = Symbol('configuration');
+        const socket = this.socket;
+        this.configurationOwner = owner;
+        try {
+            return await operation({
+                send: command => {
+                    if (this.socket !== socket || !this.connected || this.stopping) {
+                        throw new Error('Verbindung während des Konfigurationszugriffs abgebrochen.');
+                    }
+                    // This first increment deliberately permits only proven read commands.
+                    if (!/^(?:smo|sfi|smc|smn|sop|skd)\r$/.test(command)) {
+                        throw new Error('Dieser Gerätebefehl ist nicht zum Konfigurationslesen freigegeben.');
+                    }
+                    this.configurationSending = true;
+                    try {
+                        if (this.config.pin !== '') this.send(['rsc\r', String(this.config.pin), '\r']);
+                        if (!this.send(command)) throw new Error('Lesebefehl wurde nicht gesendet.');
+                    } finally { this.configurationSending = false; }
+                },
+                status: () => this.getConfigurationStatus()
+            });
+        } finally {
+            this.configurationSending = false;
+            if (this.configurationOwner === owner) this.configurationOwner = null;
+        }
     }
 
     async drainCommands() {
@@ -322,6 +380,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
             }
             try {
                 this.processFrame(frame);
+                this.lastSuccessfulQuery = new Date().toISOString();
                 this.emit('response');
             } catch (error) {
                 this.log.warn('Invalid Telnet frame: ' + error.message);
@@ -1069,6 +1128,10 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
      */
     async onMessage(id, command) {
         try {
+            if (this.configurationOwner !== null) {
+                this.log.warn('Konfigurationszugriff läuft; Bedienbefehl wurde abgewiesen und nicht für später gespeichert.');
+                return;
+            }
             if (Date.now() - start <= 10000 || !readSmn) return;
             if (typeof id !== 'string') return;
             const actorId = id.split('.');
@@ -1144,6 +1207,7 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
         return () => {
             if (this.statusInterval !== null || !this.connected || this.stopping) return;
             this.statusInterval = setInterval(() => {
+                if (this.configurationOwner !== null) return;
                 try { this.send('sop\r'); } catch (error) { this.onDisconnected(error); }
             }, 5000);
             this.statusTimeout = setTimeout(() => {
@@ -1217,6 +1281,8 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
     gotoShutterPosition(rolladenId, prozent) {
         return _.debounce(() => {
             const position = async () => {
+                this.positioningActive++;
+                try {
                 const ziel = Number(prozent);
                 if (!Number.isFinite(ziel) || ziel < 0 || ziel > 100) throw new Error('Invalid position');
                 if (ziel === 100 || ziel === 0) {
@@ -1238,12 +1304,14 @@ class Heytech extends EventEmitter { //extends utils.Adapter {
                     await this.sleep(100);
                 }
                 await this.sendeHandsteuerungsBefehl(rolladenId, 'off');
+                } finally { this.positioningActive--; }
             };
             position().catch(error => this.log.error('Positioning failed: ' + error.message));
         }, 500);
     }
 
     async sendeRefreshBefehl() {
+        if (this.configurationOwner !== null) return;
         // Keep at most one refresh waiting during an outage.
         if (this.refreshPending) return;
         this.refreshPending = true;

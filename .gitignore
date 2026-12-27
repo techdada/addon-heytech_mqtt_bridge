@@ -1,2 +1,5 @@
 config/default.json
 heytech_mqtt_bridge/config/default.json
+node_modules/
+.test-data/
+*.tgz

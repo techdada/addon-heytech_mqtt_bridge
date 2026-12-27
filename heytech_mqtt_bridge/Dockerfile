@@ -8,7 +8,7 @@ RUN apk add --no-cache jq nodejs npm
 COPY app/ /app/
 COPY package*.json /app/
 
-RUN cd /app && npm install --only=production
+RUN cd /app && npm ci --omit=dev --ignore-scripts
 
 # Stelle sicher, dass das Skript ausführbar ist
 COPY run.sh /app/

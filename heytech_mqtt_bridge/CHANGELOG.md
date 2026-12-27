@@ -1,3 +1,18 @@
+## 2.0.0
+
+- `master` ist der Entwicklungszweig für 2.0; Geräteprogrammierung und die Anwendung lokaler Kanalentwürfe sind noch nicht freigegeben.
+
+- Deutsche Weboberfläche ausschließlich über Home Assistant Ingress, interner Port 8099 ohne Host-Portfreigabe.
+- Admin-Prüfung für alle Seiten und APIs anhand Supervisor-Verbindung und dessen Benutzergruppen; CSRF-Schutz für Änderungen.
+- Frisches, exklusives Auslesen der sechs vorhandenen Leseblöcke über dieselbe HEYtech-Verbindung. Polling pausiert; eintreffende Bedienbefehle werden währenddessen ausdrücklich verworfen.
+- Persistente, ausdrücklich unvollständige Geräte-Teilstände mit Originalbytes, Prüfsummen und Download; Teilantworten bleiben als solche gekennzeichnet.
+- Kanalansicht mit einer Zeile pro eingerichtetem Element: Name, Typ Rollo oder Lampe/Schaltgerät sowie getrennte Öffnungs-/Schließlaufzeiten als Entwurf.
+- Schaltzeiten, Wochenprogramme und Automatiken werden nicht nachgebildet. Der Import übernimmt ausschließlich Kanalnamen; die vollständige Originaldatei bleibt unverändert archivierbar und herunterladbar.
+- Ausgelesene Kanaltypen werden übernommen; fehlende Typen und Laufzeiten bleiben ausdrücklich unbekannt. Keine Ableitung von Motorlaufzeiten aus Schaltzeit- oder Automatik-Dauerwerten.
+- Geräteprogrammierung und Wiederherstellung bleiben gesperrt: Parameterformate, echte .hts-Referenzexporte und modell-/firmwarespezifische Rückleseprüfungen sind noch nicht belegt.
+- Bestehende MQTT-Steuerung, Discovery, Topics und Telnet-Befehlsbytes erhalten. Abhängigkeiten über Lockdatei reproduzierbar installieren.
+- 39 bestehende Regressionstests und 11 neue Tests einschließlich echtem Node-Prozessstart, TCP-/MQTT-Gegenüber, HTTP-APIs und Ausschluss von Wochenprogrammen aus der Bearbeitung.
+
 ## 1.3.1
 
 - Auf-/Ab-Tasten bleiben unabhängig vom zuletzt gemeldeten Endstand bedienbar, da auch Wandschalter die Rollläden bewegen können.

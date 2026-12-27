@@ -1,5 +1,129 @@
 # Befehle und Fehlerbehandlung
 
+## Installation, Update und Weboberfläche ab 2.0.0
+
+Das Add-on bleibt im Verzeichnis `heytech_mqtt_bridge` dieses Add-on-Repositories.
+Das Repository wie bisher in Home Assistant als Add-on-Repository verwenden,
+den Add-on-Store aktualisieren und Version 2.0.0 installieren beziehungsweise
+aktualisieren. Lokale Installation: das vollständige Verzeichnis
+`heytech_mqtt_bridge` nach `/addons/heytech_mqtt_bridge` kopieren, lokale Add-ons
+neu laden und installieren. Kein zusätzliches Node.js oder Python auf dem
+Home-Assistant-Host installieren. Der Container baut die bestehende Node-Anwendung
+einschließlich Weboberfläche und installiert die Abhängigkeiten per `npm ci`.
+
+Für die Oberfläche werden Home Assistant und Supervisor **2026.12.0 oder neuer**
+vorausgesetzt. Anschließend in den Add-on-Informationen „Weboberfläche öffnen“
+verwenden. Der Aufruf erfolgt ausschließlich durch Ingress. Es gibt keine
+Portfreigabe für 8099 und keine separate Anmeldung. Ältere Supervisor-Versionen
+ohne nachweisbare Benutzergruppen werden mit HTTP 403 abgewiesen; dadurch kann
+ein Update des Supervisors für die Oberfläche erforderlich sein.
+
+`panel_admin: true` beschränkt auch direkte Ingress-API-Anfragen auf Admins im
+geprüften Supervisor-Stand. Zusätzlich kontrolliert der Webserver bei **jedem**
+Aufruf die tatsächliche Socket-Gegenstelle `172.30.32.2`, die vom Supervisor
+gesetzten Header `X-Remote-User-Id` und `X-Remote-User-Groups` mit `system-admin`
+sowie den Ingress-Pfad. `X-Forwarded-For` ersetzt diese Gegenstellenprüfung nicht.
+Der Ingress-Pfad stammt aus `X-Forwarded-Prefix`, ersatzweise `X-Ingress-Path`.
+Fehlende oder unklare Nachweise führen zu 403. Änderungen an Dateien oder
+Geräteabfragen benötigen POST und ein benutzer-/sitzungsgebundenes CSRF-Token.
+Alle Links, Assets, Formulare und Weiterleitungen sind relativ.
+
+`options` und `schema` behalten ihre bisherigen Betriebsparameter. Die
+Weboberfläche verwendet dieselbe HEYtech-Instanz und denselben Telnet-Transport
+wie MQTT. Ein Auslesevorgang startet nur bei vollständig initialisierter,
+verbundener und nicht beschäftigter Steuerung. Während der maximal sechs
+aufeinanderfolgenden Abfragen mit jeweils 10 Sekunden Timeout pausieren
+Polling/Refresh. Neue MQTT-Bedienbefehle werden mit Warnung **abgewiesen und nicht
+vorgemerkt**, damit nach dem Auslesen keine verspätete Fahrt entsteht. Bereits
+aktive zeitgesteuerte Fahrten verhindern den Beginn. Nach Erfolg, Abbruch,
+Browser-Verbindungsverlust oder Timeout wird die Sperre freigegeben. Die
+bestehende Warteschlange bei gewöhnlichem Telnet-Ausfall bleibt erhalten.
+
+## Auslesen, Originaldateien und Entwürfe
+
+„Gerät jetzt auslesen“ liest Modell (`smo`), Firmware (`sfi`), Kanalanzahl (`smc`),
+Kanalnamen/-arten (`smn`), Öffnungspositionen (`sop`) und Klima-/Sensorwerte (`skd`).
+Die Befehle und Antwortmarker stammen aus dem bestehenden Add-on. Rohantworten
+werden einschließlich ihrer Bytes und SHA-256 erhalten; UTF-8 beziehungsweise
+Windows-1252 wird für die Anzeige erkannt. Die tatsächliche Kodierung der
+Anlage wurde noch nicht mit einem Mitschnitt bestätigt.
+
+Dies sind **Teilstände, keine vollständigen Gerätesicherungen**. Auch ein
+erfolgreicher 6/6-Lesevorgang enthält keine Schaltzeit- oder Automatikprogramme.
+Diese Programme werden bewusst nicht nachgebildet. Bei späterem Fehler bleiben
+bereits empfangene Blöcke als unvollständiger Teilstand gespeichert.
+
+Dateien liegen persistent unter `/data/heytech-config`, mit zufälligen IDs,
+Dateirechten 0600 und Verzeichnisrechten 0700. Add-on-Updates erhalten `/data`;
+vor einem Update ein Home-Assistant-Backup einschließlich Add-on-Daten erstellen.
+Teilstände und Entwürfe lassen sich als JSON herunterladen. Maximal 200 Einträge
+werden angelegt; danach werden neue Einträge mit einer verständlichen Meldung
+abgewiesen und keine bestehenden Sicherungen automatisch gelöscht.
+
+Ein `.hts`-Import archiviert die Originaldatei bis 1 MiB **bytegenau**, ohne etwas
+an die Steuerung zu senden. Der eingefügte Inhalt eines echten HEYcontrol-Exports
+wurde mit `heytech_hts.py` abgeglichen: 2198 Abschnitte und 12971 Werte werden
+identisch erkannt. Die Originaldatei vom Netzlaufwerk war nicht zugänglich;
+ursprüngliche Dateikodierung, Zeilenenden und die Annahme geänderter Dateien durch
+HEYcontrol sind deshalb weiter unbestätigt. Die aktuelle Oberfläche übernimmt
+ausschließlich Kanalnamen aus `[Motor-Namen_]`, keine Schaltzeiten, Szenarien
+oder Automatiken. Sonstige Felder und Binärdaten bleiben ausschließlich im
+archivierten Original erhalten. Dateien ohne erkannte Kanalnamen sind nur
+archivierbar. Doppelte Kanalnummern werden abgewiesen. Die aufbereitete
+Ablagedatei ist auf 8 MiB begrenzt.
+
+## Kanäle, Typen und Laufzeiten
+
+Pro eingerichtetem Einzelkanal gibt es genau eine Zeile: Name, Typ und bei
+Rollläden eine Laufzeit zum Öffnen sowie eine zum Schließen. Leere Namen,
+Standardnamen `Motor N`/`N LEER`, Softwaregruppen und Szenen werden ausgeschlossen.
+Der bereitgestellte Export ergibt zehn eingerichtete Elemente.
+
+Der bestehende Client interpretiert Kanaltyp 1 als Rollo und Typ 2 als
+Schaltgerät, beispielsweise eine Lampe. Im Entwurf werden nur diese beiden
+Typen angeboten. Aus einer Geräteabfrage wird der gelieferte Typ übernommen;
+der bereitgestellte HTS-Text enthält keine eindeutige Typzuordnung. Fehlende
+Angaben bleiben deshalb „nicht ausgelesen“, statt als Rollo vorbelegt zu werden.
+
+Getrennte Motorlaufzeiten sind im Export ebenfalls nicht belegt. Die vielen
+`Dauer`-Werte gehören zu einzelnen Schaltzeiten beziehungsweise Automatiken und
+werden **nicht** als Motorlaufzeiten verwendet. Öffnen/Schließen sind vorerst
+manuelle Entwurfsangaben in Sekunden. Zulässig sind 0,1 bis 3600 Sekunden mit
+einer Nachkommastelle; dies ist eine Formulargrenze, keine bestätigte
+Firmwaregrenze. Für Lampen sind Laufzeiten deaktiviert und werden serverseitig
+nicht übernommen. Namen sind auf 120 Zeichen begrenzt; Komma und Steuerzeichen
+sind ausgeschlossen. Die Prüfungen gelten auch für direkte API-Aufrufe.
+
+Änderungen werden separat gespeichert, mit Alt-/Neuwertvergleich und
+Revisionsprüfung gegen zwei gleichzeitig offene Tabs. Schaltzeiten,
+Wochenprogramme, Szenarien, Gruppenprogramme und Automatiken sind auch im
+Backend nicht bearbeitbar. Die vorhandene normale MQTT-Bedienung bleibt erhalten.
+
+Herunterladbar sind das unveränderte `.hts`-Original und ein separater
+JSON-Entwurf. Es wird **keine veränderte, angeblich HEYcontrol-kompatible .hts-Datei**
+erzeugt. Ein Teilstand kann als Entwurf für Kanalnamen geöffnet werden; auch diese
+Änderungen bleiben ausschließlich offline.
+
+## Geräteprogrammierung und Wiederherstellung
+
+Alle Programmier- und Wiederherstellungsfunktionen sind in Version 2.0.0
+gesperrt. Auch direkte `/apply`-/`/api/apply`-Aufrufe eines Admins mit gültigem
+CSRF-Token enden mit HTTP 423. Importierte Freigabeflags oder ein bestimmter
+Modellname können diese Sperre nicht öffnen. Es werden weder Schaltzeitenspeicher
+initialisiert noch Parameter geschrieben. Bestehende normale Fahrbefehle bleiben
+außerhalb des exklusiven Auslesens funktionsfähig.
+
+Zur Dateiwiederherstellung kann das archivierte `.hts`-Original unverändert
+heruntergeladen werden. Eine Wiederherstellung auf das Gerät ist noch nicht
+implementiert. Dafür fehlen die Nachweise für vollständige Sicherung,
+Schreibformat, Einzelblock-/Komplettübertragung und Rücklesen. Es gibt keine
+automatischen Schreibwiederholungen oder automatische Gerätewiederherstellung.
+Eine spätere Freigabe erfordert frisches Vorher-Lesen mit Konflikterkennung,
+ein geeignetes Backup, ausdrückliche Bestätigung und geprüfte Rücklesekontrolle.
+
+Nachweise, genaue Lücken und die Trennung von Emulator-, Datei- und Gerätetests:
+siehe [PROTOCOL_EVIDENCE.md](PROTOCOL_EVIDENCE.md).
+
 ## Automatische Home-Assistant-Erkennung
 
 Wenn Home Assistant mit demselben MQTT-Broker verbunden ist und MQTT-Discovery
