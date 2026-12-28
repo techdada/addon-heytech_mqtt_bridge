@@ -1,10 +1,10 @@
 # Befehle und Fehlerbehandlung
 
-## Installation, Update und Weboberfläche ab 2.0.0
+## Installation, Update und Weboberfläche ab 2.0.1
 
 Das Add-on bleibt im Verzeichnis `heytech_mqtt_bridge` dieses Add-on-Repositories.
 Das Repository wie bisher in Home Assistant als Add-on-Repository verwenden,
-den Add-on-Store aktualisieren und Version 2.0.0 installieren beziehungsweise
+den Add-on-Store aktualisieren und Version 2.0.1 installieren beziehungsweise
 aktualisieren. Lokale Installation: das vollständige Verzeichnis
 `heytech_mqtt_bridge` nach `/addons/heytech_mqtt_bridge` kopieren, lokale Add-ons
 neu laden und installieren. Kein zusätzliches Node.js oder Python auf dem
@@ -106,7 +106,7 @@ erzeugt. Ein Teilstand kann als Entwurf für Kanalnamen geöffnet werden; auch d
 
 ## Geräteprogrammierung und Wiederherstellung
 
-Alle Programmier- und Wiederherstellungsfunktionen sind in Version 2.0.0
+Alle Programmier- und Wiederherstellungsfunktionen sind in Version 2.0.1
 gesperrt. Auch direkte `/apply`-/`/api/apply`-Aufrufe eines Admins mit gültigem
 CSRF-Token enden mit HTTP 423. Importierte Freigabeflags oder ein bestimmter
 Modellname können diese Sperre nicht öffnen. Es werden weder Schaltzeitenspeicher

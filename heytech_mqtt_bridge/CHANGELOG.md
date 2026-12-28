@@ -1,3 +1,7 @@
+## 2.0.1
+
+- Add-on-Version und Anwendung konsistent auf 2.0.1 angehoben, damit Home Assistant den neuen Entwicklungsstand als Update erkennt.
+
 ## 2.0.0
 
 - `master` ist der Entwicklungszweig für 2.0; Geräteprogrammierung und die Anwendung lokaler Kanalentwürfe sind noch nicht freigegeben.

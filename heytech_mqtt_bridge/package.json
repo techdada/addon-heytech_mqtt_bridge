@@ -1,6 +1,6 @@
 {
     "name": "HeyTechMQTTServer",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "description": "MQTT mapper Service to control heytech shutter",
     "main": "app.js",
     "scripts": {

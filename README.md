@@ -1,6 +1,6 @@
 # HEYtech MQTT – Entwicklung 2.0
 
-`master` ist der Entwicklungszweig für Version **2.0.0**. Der Stand enthält die
+`master` ist der Entwicklungszweig für Version **2.0.1**. Der Stand enthält die
 neue Home-Assistant-Ingress-Oberfläche und ist noch keine vollständig abgenommene
 Produktivversion.
 
