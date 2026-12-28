@@ -1,6 +1,6 @@
 ---
 name: Heytech MQTT Bridge
-version: 2.0.1
+version: 2.0.2
 slug: heytech_mqtt_bridge
 description: Konvertiert MQTT Messages in ein proprietäres Protokoll
 arch:

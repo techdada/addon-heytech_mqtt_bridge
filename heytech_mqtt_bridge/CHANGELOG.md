@@ -1,3 +1,7 @@
+## 2.0.2
+
+- Version in der Home-Assistant-Add-on-Konfiguration config.yaml auf 2.0.2 angehoben; Anwendung und Versionsdokumentation angeglichen.
+
 ## 2.0.1
 
 - Add-on-Version und Anwendung konsistent auf 2.0.1 angehoben, damit Home Assistant den neuen Entwicklungsstand als Update erkennt.
